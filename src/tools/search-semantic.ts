@@ -9,6 +9,8 @@ const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 // Standard RRF constant — dampens the impact of rank differences at the top
 const RRF_K = 60;
+// Chars of body context added before/after the matched section's char range
+const EXCERPT_PADDING = 80;
 const MS_PER_DAY = 86_400_000;
 // Recency boost: max +20% for a doc updated today, decaying with a 30-day half-life
 const RECENCY_WEIGHT = 0.2;
@@ -33,6 +35,21 @@ const CONTENT_COLUMNS = `c.id, w.name AS workspace, c.type, c.title, c.body,
                c.root_id, c.version_number, c.created_at, c.updated_at,
                EXISTS(SELECT 1 FROM code_refs WHERE content_id = c.id) AS has_code_refs`;
 
+// Internal only — MatchedSection enriched with char positions for excerpt extraction.
+type SectionWithChars = MatchedSection & { _start_char?: number | null; _end_char?: number | null };
+
+function buildExcerpt(body: string, sections: SectionWithChars[] | undefined, excerptLength: number): string {
+  if (excerptLength <= 0 || body.length <= excerptLength) return body;
+  const best = sections?.[0];
+  if (best?._start_char != null && best._end_char != null) {
+    const start = Math.max(0, best._start_char - EXCERPT_PADDING);
+    const rawEnd = Math.min(body.length, best._end_char + EXCERPT_PADDING);
+    const end = Math.min(rawEnd, start + excerptLength);
+    return (start > 0 ? "…" : "") + body.slice(start, end) + (end < body.length ? "…" : "");
+  }
+  return body.slice(0, excerptLength) + "…";
+}
+
 export async function searchSemantic(
   db: Database.Database,
   query: string,
@@ -40,6 +57,7 @@ export async function searchSemantic(
   type?: ContentType,
   limit = DEFAULT_LIMIT,
   offset = 0,
+  excerptLength = 300,
 ): Promise<SearchPage> {
   const t0 = Date.now();
   logInfo("search_semantic", { event: "start", query, ...(workspace ? { workspace } : {}), ...(type ? { type } : {}) });
@@ -170,12 +188,18 @@ export async function searchSemantic(
     const featureMap = fetchFeaturesBatch(db, sliced.map((r) => r.id));
     const sectionMap = matchedSections(db, query, blob, sliced);
     const page = {
-      results: sliced.map(({ score, ...rest }) => ({
-        ...rest,
-        features: featureMap.get(rest.id) ?? [],
-        score,
-        ...(sectionMap.has(rest.id) ? { matched_sections: sectionMap.get(rest.id) } : {}),
-      })),
+      results: sliced.map(({ score, ...rest }) => {
+        const sections = sectionMap.get(rest.id);
+        const body = buildExcerpt(rest.body, sections, excerptLength);
+        const publicSections = sections?.map(({ _start_char: _sc, _end_char: _ec, ...s }) => s);
+        return {
+          ...rest,
+          body,
+          features: featureMap.get(rest.id) ?? [],
+          score,
+          ...(publicSections?.length ? { matched_sections: publicSections } : {}),
+        };
+      }),
       has_more: scored.length > clampedOffset + clampedLimit,
       total_in_pool: scored.length,
       offset: clampedOffset,
@@ -230,8 +254,8 @@ function matchedSections(
   query: string,
   blob: Buffer,
   page: { id: string; body: string }[],
-): Map<string, MatchedSection[]> {
-  const out = new Map<string, MatchedSection[]>();
+): Map<string, SectionWithChars[]> {
+  const out = new Map<string, SectionWithChars[]>();
   if (page.length === 0) return out;
   const placeholders = page.map(() => "?").join(",");
   const rows = db.prepare(`
@@ -290,7 +314,7 @@ function matchedSections(
       ranked.map(({ s }) =>
         s.kind === "sot"
           ? { chunk_key: `${s.source_path}#${s.chunk_key}`, heading_path: s.heading_path, start_line: s.start_line, end_line: s.end_line, source_path: s.source_path!, source_commit: s.source_commit! }
-          : { chunk_key: `${s.content_id}#${s.chunk_key}`, heading_path: s.heading_path, start_line: s.start_line, end_line: s.end_line },
+          : { chunk_key: `${s.content_id}#${s.chunk_key}`, heading_path: s.heading_path, start_line: s.start_line, end_line: s.end_line, _start_char: s.start_char, _end_char: s.end_char },
       ),
     );
   }

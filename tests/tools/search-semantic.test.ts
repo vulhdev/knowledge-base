@@ -337,6 +337,92 @@ describe("Japanese full-text search (CJK bigrams)", () => {
   });
 });
 
+describe("excerpt support (excerptLength param)", () => {
+  let db: Database.Database;
+  // body of ~495 chars — longer than the default 300-char excerpt window
+  const LONG_BODY = "authentication " + "padding ".repeat(60);
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    const { isModelReady, getEmbedding } = await import("../../src/embedding/model.js");
+    vi.mocked(isModelReady).mockReturnValue(true);
+    vi.mocked(getEmbedding).mockResolvedValue(new Float32Array(384).fill(0.1));
+    db = createTestDb();
+  });
+
+  it("default excerptLength=300: truncates body longer than 300 chars", async () => {
+    const { searchSemantic } = await import("../../src/tools/search-semantic.js");
+    await createContent(db, "ws-excerpt", ["feat"], "doc", LONG_BODY);
+    const page = await searchSemantic(db, "authentication", "ws-excerpt");
+    expect(page.results.length).toBeGreaterThan(0);
+    expect(page.results[0].body.length).toBeLessThanOrEqual(301); // 300 chars + "…"
+  });
+
+  it("body shorter than excerptLength: returned unchanged, no ellipsis appended", async () => {
+    const { searchSemantic } = await import("../../src/tools/search-semantic.js");
+    const shortBody = "authentication short body";
+    await createContent(db, "ws-excerpt-short", ["feat"], "doc", shortBody);
+    const page = await searchSemantic(db, "authentication", "ws-excerpt-short");
+    expect(page.results.length).toBeGreaterThan(0);
+    expect(page.results[0].body).toBe(shortBody);
+  });
+
+  it("excerptLength=0: returns full body unchanged", async () => {
+    const { searchSemantic } = await import("../../src/tools/search-semantic.js");
+    await createContent(db, "ws-excerpt-full", ["feat"], "doc", LONG_BODY);
+    const page = await searchSemantic(db, "authentication", "ws-excerpt-full", undefined, 10, 0, 0);
+    expect(page.results.length).toBeGreaterThan(0);
+    expect(page.results[0].body).toBe(LONG_BODY);
+  });
+
+  it("truncated excerpt ends with '…'", async () => {
+    const { searchSemantic } = await import("../../src/tools/search-semantic.js");
+    await createContent(db, "ws-excerpt-ellipsis", ["feat"], "doc", LONG_BODY);
+    // delete chunks so the fallback path (first-N-chars) is taken
+    const row = db.prepare(`
+      SELECT c.id FROM contents c
+      JOIN content_features cf ON cf.content_id = c.id
+      JOIN features f ON cf.feature_id = f.id
+      JOIN workspaces w ON f.workspace_id = w.id
+      WHERE w.name = 'ws-excerpt-ellipsis'
+    `).get() as { id: string } | undefined;
+    if (row) db.prepare("DELETE FROM content_chunks WHERE content_id = ?").run(row.id);
+    const page = await searchSemantic(db, "authentication", "ws-excerpt-ellipsis");
+    expect(page.results[0].body.endsWith("…")).toBe(true);
+  });
+
+  it("excerpt centering: excerpt contains a keyword located past position 300 when section is matched", async () => {
+    const { searchSemantic } = await import("../../src/tools/search-semantic.js");
+    // Build a doc where UNIQUEKEYWORD lives in Section Two, well past the first 300 chars.
+    // Section One is ~440 chars of padding so the keyword is never in a first-300-char fallback.
+    const PART_A = "# Section One\n\n" + "padding word ".repeat(35) + "\n\n"; // ≈ 471 chars
+    const PART_B = "# Section Two\n\nUNIQUEKEYWORD appears here in section two. " + "extra ".repeat(10);
+    const DOC = PART_A + PART_B + "\n\n# Section Three\n\nfinal content.";
+    await createContent(db, "ws-excerpt-center", ["feat"], "doc", DOC);
+    const page = await searchSemantic(db, "UNIQUEKEYWORD", "ws-excerpt-center");
+    expect(page.results.length).toBeGreaterThan(0);
+    // With section-centered extraction the excerpt must include the keyword even though
+    // a naive first-300-chars slice would miss it entirely.
+    expect(page.results[0].body).toContain("UNIQUEKEYWORD");
+  });
+
+  it("excerpt fallback first-N-chars when no matched section (chunks deleted)", async () => {
+    const { searchSemantic } = await import("../../src/tools/search-semantic.js");
+    await createContent(db, "ws-excerpt-fallback", ["feat"], "doc", LONG_BODY);
+    const row = db.prepare(`
+      SELECT c.id FROM contents c
+      JOIN content_features cf ON cf.content_id = c.id
+      JOIN features f ON cf.feature_id = f.id
+      JOIN workspaces w ON f.workspace_id = w.id
+      WHERE w.name = 'ws-excerpt-fallback'
+    `).get() as { id: string } | undefined;
+    if (row) db.prepare("DELETE FROM content_chunks WHERE content_id = ?").run(row.id);
+    const page = await searchSemantic(db, "authentication", "ws-excerpt-fallback");
+    expect(page.results.length).toBeGreaterThan(0);
+    expect(page.results[0].body).toBe(LONG_BODY.slice(0, 300) + "…");
+  });
+});
+
 describe("section-level search (matched_sections)", () => {
   let db: Database.Database;
   const vecA = new Float32Array(384).fill(0); vecA[0] = 1;
