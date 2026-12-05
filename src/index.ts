@@ -202,10 +202,11 @@ server.tool(
     type: contentTypeSchema.optional().describe("Filter results by type. Suggested: idea | spec | plan | digest | doc. Any non-empty string is accepted."),
     limit: z.number().int().positive().max(50).default(10).describe("Max results to return (1–50, default 10)"),
     offset: z.number().int().min(0).default(0).describe("Skip first N results (for pagination)"),
+    excerpt_length: z.number().int().min(0).default(300).describe("Max chars per result body (0 = full body, default 300). Use 0 when the full document text is needed."),
   },
-  async ({ query, workspace, type, limit, offset }) => {
+  async ({ query, workspace, type, limit, offset, excerpt_length }) => {
     try {
-      const page = await searchSemantic(db, query, workspace, type, limit, offset);
+      const page = await searchSemantic(db, query, workspace, type, limit, offset, excerpt_length);
       return { content: [{ type: "text", text: formatPage(page, page.results) }] };
     } catch (err) {
       logError("search_semantic", err);

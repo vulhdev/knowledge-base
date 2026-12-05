@@ -331,7 +331,7 @@ export function createApp(db: Database.Database, port?: number) {
       res.redirect("/");
       return;
     }
-    const page = await searchSemantic(db, q, workspace).catch(() => ({ results: [], has_more: false, total_in_pool: 0, offset: 0, limit: 10 }));
+    const page = await searchSemantic(db, q, workspace, undefined, undefined, undefined, 0).catch(() => ({ results: [], has_more: false, total_in_pool: 0, offset: 0, limit: 10 }));
     res.send(renderSearchResults(q, page.results, workspace));
   });
 
