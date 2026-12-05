@@ -26,8 +26,9 @@ Search the knowledge base for documents stored under the current workspace.
    - `workspace`: the value of `KNOWLEDGE_BASE_WORKSPACE`
    - `type` (optional): the identified type filter
    - `limit`: 10 (default)
+   - `excerpt_length`: omit (default 300 chars per result body). Pass `0` only when the caller needs the full document text from the search result itself.
 
-5. **Present the results** clearly. Show title when available, fall back to a body excerpt:
+5. **Present the results** clearly. The `body` field is already an excerpt (≤300 chars by default, centered around the best matched section). Show title when available, fall back to the body excerpt:
 
    ```
    #12 · doc · auth — "DB Schema"
@@ -35,7 +36,7 @@ Search the knowledge base for documents stored under the current workspace.
    #31 · idea · search — full text search plan with FTS5...
    ```
 
-   Always include the document ID for follow-up actions (e.g. `get_content` to read the full body).
+   Always include the document ID for follow-up actions. To read the **full body**, call `get_content(id)` — do not re-call `search_semantic` with `excerpt_length=0` just to get more text.
 
    When a result has `matched_sections`, show them under it — they say *where* in the document the match is:
 

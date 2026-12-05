@@ -48,10 +48,10 @@ Extract from the user's message:
 
 ## Step 1: Quick scan via digest (always run first)
 
-Call `search_semantic` scoped to digests only:
+Call `search_semantic` scoped to digests only, passing `excerpt_length=0` so the full digest body is returned (digest bodies are summaries — truncating them loses the TL;DR and index table):
 
 ```
-search_semantic(query=<feature>, workspace=WORKSPACE, type="digest", limit=3)
+search_semantic(query=<feature>, workspace=WORKSPACE, type="digest", limit=3, excerpt_length=0)
 ```
 
 **If digest results are found:**
